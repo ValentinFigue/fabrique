@@ -2,7 +2,7 @@
 
 Le pipeline des studios d'animation où les artistes sont des agents.
 
-ShotGrid gère des humains sur Blender, Maya, Houdini — graphe de tâches, versions, statuts, revues. **fabrique** gère des *agents* sur les mêmes DCC, avec la discipline qui va avec.
+Les production trackers de studio gèrent des humains sur Blender, Maya, Houdini — graphe de tâches, versions, statuts, revues. **fabrique** gère des *agents* sur les mêmes DCC, avec la discipline qui va avec.
 
 ## La thèse en trois lignes
 
