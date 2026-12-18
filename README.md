@@ -1,21 +1,21 @@
 # fabrique
 
-Le pipeline des studios d'animation où les artistes sont des agents.
+The production tracker for animation studios where the artists are agents.
 
-Les production trackers de studio gèrent des humains sur Blender, Maya, Houdini — graphe de tâches, versions, statuts, revues. **fabrique** gère des *agents* sur les mêmes DCC, avec la discipline qui va avec.
+Studio production trackers manage humans on Blender, Maya, Houdini — task graphs, versions, statuses, reviews. **fabrique** manages *agents* on the same DCCs, with the discipline that comes with it.
 
-## La thèse en trois lignes
+## The thesis in three lines
 
-- **Le graphe de tâches est la file.** Pas d'assignation à négocier comme avec des humains : des dépendances strictes, et un `next` qui prend la tâche prête.
-- **Publish vérifié, pas déclaré.** Chaque version publiée passe par un contrat mécanique — une frame proxy comparée à la référence. Le `verify:` d'aether, généralisé à la production.
-- **La revue reste humaine.** Les modes de confiance remplacent les validations d'artistes : le mécanique en `full`, le destructif en `manual`, avec l'humain devant le viewport.
+- **The task graph is the queue.** No assignment to negotiate like with humans: strict dependencies, and a `next` that takes the ready task.
+- **Publish verified, not declared.** Every published version passes a mechanical contract — a proxy frame compared against the reference. aether's `verify:`, generalized to production.
+- **Review stays human.** Trust modes replace artist approvals: the mechanical in `full`, the destructive in `manual`, with the human in front of the viewport.
 
-## L'architecture
+## Architecture
 
-Un graphe de tâches agnostique (SQLite — zéro dépendance, fichier committable) + des **adaptateurs DCC**. L'adaptateur expose quatre choses : l'état de la scène, les opérations, le rendu, la sauvegarde versionnée. Blender (`bpy`) aujourd'hui ; Maya, Houdini demain. L'adaptateur est la couture ; le graphe ne connaît pas Blender.
+An agnostic task graph (SQLite — zero dependencies, committable file) + **DCC adapters**. The adapter exposes four things: scene state, operations, rendering, versioned save. Blender (`bpy`) today; Maya, Houdini tomorrow. The adapter is the seam; the graph never learns Blender.
 
-Construit avec [aether](https://github.com/ValentinFigue/aether) 2.0.1 comme couche discipline : plans critiqués, campagnes swarm, `strict_verify`, matrice de production au close-out.
+Built with [aether](https://github.com/ValentinFigue/aether) 2.0.1 as the discipline layer: critiqued plans, swarm campaigns, `strict_verify`, production matrix at close-out.
 
-## Statut
+## Status
 
-MVP en construction. Slice 1 : le cœur pipeline — SQLite (shots, assets, tâches, versions, dépendances, flux de statuts) et l'API claim/publish.
+MVP under construction. Slice 1: the pipeline core — SQLite (shots, assets, tasks, versions, dependencies, status flow) and the claim/publish API.

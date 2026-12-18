@@ -4,7 +4,10 @@ __pycache__/
 venv/
 *.db
 *.db-journal
+.aether/manifest
+.aether/hooks/
+.aether/out/
+.aether/plans/
 .aether/swarm/state/
 .aether/swarm/runs/
-.aether/out/
 .DS_Store
