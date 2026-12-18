@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.db
+*.db-journal
+.aether/swarm/state/
+.aether/swarm/runs/
+.aether/out/
+.DS_Store
