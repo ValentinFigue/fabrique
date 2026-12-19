@@ -4,6 +4,7 @@ tasks name their blocker."""
 
 import unittest
 
+from fabrique.checks import CheckRegistry
 from fabrique.errors import DependencyNotDone, FabriqueError, InvalidTransition
 from fabrique.status import ALLOWED_TRANSITIONS, TaskStatus, validate
 from tests.support import add_shot, add_task, make_pipeline, task_row
@@ -111,6 +112,27 @@ class FlowTests(unittest.TestCase):
         task = add_task(self.pipeline, "layout", shot_id=self.shot)
         with self.assertRaises(InvalidTransition):
             self.pipeline.requeue(task)
+
+
+class FullFlowTests(unittest.TestCase):
+    """End to end: claim → start → publish → review → approve → done,
+    and only then does the dependent task become claimable."""
+
+    def setUp(self):
+        self.pipeline, self.tmp = make_pipeline(self)
+        self.shot = add_shot(self.pipeline)
+
+    def test_full_flow_unblocks_the_dependent_task(self):
+        first = add_task(self.pipeline, "layout", shot_id=self.shot)
+        second = add_task(self.pipeline, "anim", shot_id=self.shot, deps=[first])
+        self.pipeline.claim(first, agent="agent-1")
+        self.pipeline.start(first)
+        self.pipeline.publish(first, CheckRegistry())
+        self.assertEqual(task_row(self.pipeline, first)["status"], "review")
+        self.pipeline.approve(first)
+        self.assertEqual(task_row(self.pipeline, first)["status"], "done")
+        self.assertEqual(self.pipeline.next_task()["id"], second)
+        self.pipeline.claim(second, agent="agent-1")
 
 
 if __name__ == "__main__":

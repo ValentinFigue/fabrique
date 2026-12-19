@@ -2,11 +2,12 @@
 
 Agents never touch the master scene file: claim writes a versioned
 workspace copy, and the master stays byte-identical with an unchanged
-mtime through claim and start (publish is covered in test_publish.py).
+mtime through claim, start and publish.
 """
 
 import unittest
 
+from fabrique.checks import CheckRegistry
 from tests.support import add_shot, add_task, make_pipeline
 
 
@@ -38,6 +39,7 @@ class WorkspaceCopyTests(unittest.TestCase):
         before_mtime = self.master.stat().st_mtime_ns
         self.pipeline.claim(self.task, agent="agent-1")
         self.pipeline.start(self.task)
+        self.pipeline.publish(self.task, CheckRegistry())
         self.assertEqual(self.master.read_bytes(), before_bytes)
         self.assertEqual(self.master.stat().st_mtime_ns, before_mtime)
 

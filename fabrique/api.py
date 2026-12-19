@@ -4,12 +4,20 @@ The only writer to the database. Claim hands out a versioned workspace
 copy — the master scene file is only ever read, never written.
 """
 
+import json
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
 from . import db
-from .errors import DependencyNotDone, FabriqueError, NotFound
+from .checks import CheckContext, Severity
+from .errors import (
+    DependencyNotDone,
+    FabriqueError,
+    NoVersion,
+    NotFound,
+    PublishRejected,
+)
 from .status import TaskStatus, validate
 
 
@@ -121,6 +129,63 @@ class Pipeline:
         """claimed → in_progress. Called by the agent worker (slice 4)."""
         with self.conn:
             self._transition(task_id, TaskStatus.IN_PROGRESS.value)
+
+    # -- publish -------------------------------------------------------------
+
+    def publish(self, task_id, registry):
+        """Run the task type's checks; record results on the version row.
+
+        Blocking failures refuse the publish: the version is marked
+        rejected and the task stays in_progress. Otherwise the version is
+        published and the task moves to review — always; review stays
+        human (approve() is the human act).
+        """
+        task = self._task(task_id)
+        version = self.conn.execute(
+            "SELECT * FROM versions WHERE task_id = ? ORDER BY number DESC LIMIT 1",
+            (task_id,),
+        ).fetchone()
+        if version is None:
+            raise NoVersion(f"task {task_id} has no version — claim it first")
+        validate(task_id, task["status"], TaskStatus.REVIEW.value)
+        context = CheckContext(
+            task=dict(task),
+            version=dict(version),
+            workspace=Path(version["path"]),
+        )
+        results = [
+            check.run(context) for check in registry.for_task(task["task_type"])
+        ]
+        payload = json.dumps([r.to_dict() for r in results])
+        failures = [
+            r for r in results if r.severity is Severity.BLOCKING and not r.passed
+        ]
+        with self.conn:
+            if failures:
+                self.conn.execute(
+                    "UPDATE versions SET status = 'rejected', check_results = ?"
+                    " WHERE id = ?",
+                    (payload, version["id"]),
+                )
+                self.conn.execute(
+                    "UPDATE tasks SET updated_at = ? WHERE id = ?",
+                    (_now(), task_id),
+                )
+            else:
+                self.conn.execute(
+                    "UPDATE versions SET status = 'published', check_results = ?,"
+                    " published_at = ? WHERE id = ?",
+                    (payload, _now(), version["id"]),
+                )
+                self._transition(task_id, TaskStatus.REVIEW.value)
+        if failures:
+            raise PublishRejected(task_id, failures)
+        return results
+
+    def approve(self, task_id):
+        """review → done. The explicit human act; no CLI command in slice 1."""
+        with self.conn:
+            self._transition(task_id, TaskStatus.DONE.value)
 
     # -- blocking ------------------------------------------------------------
 
