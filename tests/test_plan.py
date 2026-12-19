@@ -5,8 +5,10 @@ import and migration commits; this file starts with pure validation.
 """
 
 import json
+import sqlite3
 import unittest
 
+from fabrique import db
 from fabrique.errors import PlanError
 from fabrique.plan import load_plan
 from tests.support import make_tmp
@@ -191,6 +193,69 @@ class ValidationTests(unittest.TestCase):
         plan["sections"][0]["shots"][0]["width"] = True
         with self.assertRaises(PlanError, msg="integer field 'width'"):
             self.load(plan)
+
+
+class MigrationTests(unittest.TestCase):
+    """Databases created by slice 1 gain the provenance columns on connect."""
+
+    OLD_TASKS_DDL = """
+    CREATE TABLE tasks (
+        id INTEGER PRIMARY KEY,
+        shot_id INTEGER,
+        asset_id INTEGER,
+        name TEXT NOT NULL,
+        task_type TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'todo',
+        assignee TEXT,
+        blocker TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    """
+
+    def _old_database(self, path):
+        conn = sqlite3.connect(path)
+        conn.executescript(self.OLD_TASKS_DDL)
+        conn.execute(
+            "INSERT INTO tasks (name, task_type) VALUES ('layout', 'layout')"
+        )
+        conn.commit()
+        conn.close()
+
+    def test_slice1_database_gains_provenance_columns(self):
+        tmp = make_tmp(self)
+        path = tmp / "old.db"
+        self._old_database(path)
+        migrated = db.connect(path)
+        self.addCleanup(migrated.close)
+        columns = {row[1] for row in migrated.execute("PRAGMA table_info(tasks)")}
+        self.assertIn("plan_id", columns)
+        self.assertIn("plan_section", columns)
+        tables = {row[0] for row in migrated.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'")}
+        self.assertIn("plans", tables)
+        row = migrated.execute(
+            "SELECT name, plan_id, plan_section FROM tasks"
+        ).fetchone()
+        self.assertEqual(row["name"], "layout")
+        self.assertIsNone(row["plan_id"])
+        self.assertIsNone(row["plan_section"])
+
+    def test_fresh_database_has_the_columns(self):
+        tmp = make_tmp(self)
+        conn = db.connect(tmp / "fresh.db")
+        self.addCleanup(conn.close)
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(tasks)")}
+        self.assertIn("plan_id", columns)
+        self.assertIn("plan_section", columns)
+
+    def test_migration_is_idempotent(self):
+        tmp = make_tmp(self)
+        path = tmp / "old.db"
+        self._old_database(path)
+        db.connect(path).close()
+        second = db.connect(path)  # must not raise on an already-migrated DB
+        self.addCleanup(second.close)
 
 
 if __name__ == "__main__":
