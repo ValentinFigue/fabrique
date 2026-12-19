@@ -20,6 +20,8 @@ When an agent claims a task it receives a **versioned copy** of the scene, never
 
 MVP under construction. Slice 1 (pipeline core) is in; slice 2 (production planning) is next.
 
+The tracked MVP roadmap lives in [ROADMAP.md](ROADMAP.md).
+
 ### Slice 1 — what exists
 
 SQLite schema (shots, assets, tasks, versions, dependencies, status flow), the claim/publish API with its check registry, the DCC adapter seam, and the minimal CLI. Python stdlib only — `python3 -m unittest discover -s tests -v` runs the suite.
