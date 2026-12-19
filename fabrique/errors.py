@@ -34,6 +34,10 @@ class NoVersion(FabriqueError):
     """Publish was attempted on a task that has no version."""
 
 
+class PlanError(FabriqueError):
+    """A plan file is invalid or conflicts with the database."""
+
+
 class PublishRejected(FabriqueError):
     """Blocking checks failed; the publish is refused."""
 
