@@ -5,6 +5,16 @@ venv/
 *.db
 *.db-journal
 workspace/
+
+# scene files and client artifacts — never committed (public repo guardrails)
+*.blend
+*.blend1
+*.ma
+*.mb
+*.hip
+*.hipnc
+briefs/
+renders/
 .aether/manifest
 .aether/hooks/
 .aether/out/
