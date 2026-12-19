@@ -16,8 +16,10 @@ from .errors import (
     FabriqueError,
     NoVersion,
     NotFound,
+    PlanError,
     PublishRejected,
 )
+from .plan import load_plan
 from .status import TaskStatus, validate
 
 
@@ -211,6 +213,69 @@ class Pipeline:
             self._transition(
                 task_id, TaskStatus.TODO.value, blocker=None, assignee=None
             )
+
+    # -- import --------------------------------------------------------------
+
+    def import_plan(self, path):
+        """Import a validated plan file into the graph, all-or-nothing.
+
+        The whole plan is validated before anything is written; any error
+        raises PlanError and leaves the database untouched. Conflicts with
+        existing rows fail strictly, naming the conflict — no silent updates.
+        """
+        plan = load_plan(path)
+        with self.conn:
+            cursor = self.conn.execute(
+                "INSERT INTO plans (production, path) VALUES (?, ?)",
+                (plan.production, str(plan.path)),
+            )
+            plan_id = cursor.lastrowid
+            task_ids = {}
+            counts = {"shots": 0, "assets": 0, "tasks": 0, "dependencies": 0}
+            for shot in plan.shots:
+                if self.conn.execute(
+                    "SELECT 1 FROM shots WHERE name = ?", (shot.name,)
+                ).fetchone():
+                    raise PlanError(
+                        f"shot {shot.name!r} already exists in the database"
+                    )
+                cursor = self.conn.execute(
+                    "INSERT INTO shots (name, master_scene, width, height, fps,"
+                    " frame_start, frame_end) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (shot.name, shot.master_scene, shot.width, shot.height,
+                     shot.fps, shot.frame_start, shot.frame_end),
+                )
+                shot_id = cursor.lastrowid
+                counts["shots"] += 1
+                asset_ids = {}
+                for asset in shot.assets:
+                    cursor = self.conn.execute(
+                        "INSERT INTO assets (name, asset_type, shot_id)"
+                        " VALUES (?, ?, ?)",
+                        (asset.name, asset.type, shot_id),
+                    )
+                    asset_ids[asset.name] = cursor.lastrowid
+                    counts["assets"] += 1
+                for task in shot.tasks:
+                    cursor = self.conn.execute(
+                        "INSERT INTO tasks (name, task_type, shot_id, asset_id,"
+                        " plan_id, plan_section) VALUES (?, ?, ?, ?, ?, ?)",
+                        (task.name, task.type, shot_id,
+                         asset_ids.get(task.asset), plan_id, shot.section),
+                    )
+                    task_ids[(shot.name, task.name)] = cursor.lastrowid
+                    counts["tasks"] += 1
+            for shot in plan.shots:
+                for task in shot.tasks:
+                    for dep_shot, dep_task in task.depends_on:
+                        self.conn.execute(
+                            "INSERT INTO dependencies (task_id, depends_on_task_id)"
+                            " VALUES (?, ?)",
+                            (task_ids[(shot.name, task.name)],
+                             task_ids[(dep_shot, dep_task)]),
+                        )
+                        counts["dependencies"] += 1
+        return {"plan_id": plan_id, **counts}
 
     # -- reading --------------------------------------------------------------
 

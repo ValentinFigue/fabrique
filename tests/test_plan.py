@@ -11,7 +11,7 @@ import unittest
 from fabrique import db
 from fabrique.errors import PlanError
 from fabrique.plan import load_plan
-from tests.support import make_tmp
+from tests.support import make_pipeline, make_tmp
 
 
 def write_plan(tmp, data, name="plan.json"):
@@ -256,6 +256,86 @@ class MigrationTests(unittest.TestCase):
         db.connect(path).close()
         second = db.connect(path)  # must not raise on an already-migrated DB
         self.addCleanup(second.close)
+
+
+class ImportTests(unittest.TestCase):
+    def setUp(self):
+        self.pipeline, self.tmp = make_pipeline(self)
+        self.master = self.tmp / "scenes" / "shot010_master.blend"
+        self.master.parent.mkdir(parents=True)
+        self.master.write_bytes(b"MASTER SCENE v1")
+
+    def import_plan(self, data=None):
+        path = write_plan(self.tmp, data if data is not None else minimal_plan())
+        return self.pipeline.import_plan(path)
+
+    def test_round_trip(self):
+        summary = self.import_plan()
+        self.assertEqual(summary["shots"], 1)
+        self.assertEqual(summary["assets"], 1)
+        self.assertEqual(summary["tasks"], 2)
+        self.assertEqual(summary["dependencies"], 1)
+        shot = self.pipeline.conn.execute("SELECT * FROM shots").fetchone()
+        self.assertEqual(shot["name"], "shot010")
+        self.assertEqual(shot["master_scene"], str(self.master))
+        tasks = self.pipeline.conn.execute(
+            "SELECT * FROM tasks ORDER BY id").fetchall()
+        self.assertEqual([t["name"] for t in tasks], ["layout", "anim"])
+        self.assertEqual(tasks[0]["plan_section"], "opening")
+        self.assertEqual(tasks[0]["plan_id"], summary["plan_id"])
+        plan_row = self.pipeline.conn.execute("SELECT * FROM plans").fetchone()
+        self.assertEqual(plan_row["production"], "demo")
+        # the graph runs: next hands out the first ready task
+        self.assertEqual(self.pipeline.next_task()["name"], "layout")
+        # and claim works end to end, workspace copy from the plan's master
+        workspace = self.pipeline.claim(tasks[0]["id"], agent="agent-1")
+        self.assertEqual(workspace.parent.parent.name, "shot010")
+        self.assertEqual(
+            (workspace / self.master.name).read_bytes(), b"MASTER SCENE v1")
+
+    def test_cross_shot_dependency_imported(self):
+        self.import_plan(two_shot_plan())
+        comp = self.pipeline.conn.execute(
+            "SELECT id FROM tasks WHERE name = 'comp'").fetchone()
+        anim = self.pipeline.conn.execute(
+            "SELECT id FROM tasks WHERE name = 'anim'").fetchone()
+        dep = self.pipeline.conn.execute(
+            "SELECT 1 FROM dependencies WHERE task_id = ? AND depends_on_task_id = ?",
+            (comp["id"], anim["id"])).fetchone()
+        self.assertIsNotNone(dep)
+        # comp stays blocked behind anim; layout is the first ready task
+        self.assertEqual(self.pipeline.next_task()["name"], "layout")
+
+    def test_reimport_conflict_fails_loudly(self):
+        self.import_plan()
+        with self.assertRaises(PlanError) as cm:
+            self.import_plan()
+        self.assertIn("shot010", str(cm.exception))
+        self.assertIn("already exists", str(cm.exception))
+        # the failed attempt wrote nothing
+        count = self.pipeline.conn.execute(
+            "SELECT COUNT(*) FROM plans").fetchone()[0]
+        self.assertEqual(count, 1)
+
+    def test_invalid_plan_writes_nothing(self):
+        bad = minimal_plan()
+        bad["sections"][0]["shots"][0]["tasks"][1]["depends_on"] = ["nope"]
+        with self.assertRaises(PlanError):
+            self.import_plan(bad)
+        for table in ("plans", "shots", "tasks"):
+            count = self.pipeline.conn.execute(
+                f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            self.assertEqual(count, 0, table)
+
+    def test_same_task_name_on_two_shots_imports(self):
+        plan = two_shot_plan()
+        plan["sections"][0]["shots"][1]["tasks"].append(
+            {"name": "layout", "type": "layout"})
+        summary = self.import_plan(plan)
+        self.assertEqual(summary["tasks"], 4)
+        names = [r["name"] for r in self.pipeline.conn.execute(
+            "SELECT name FROM tasks ORDER BY id")]
+        self.assertEqual(names.count("layout"), 2)
 
 
 if __name__ == "__main__":
