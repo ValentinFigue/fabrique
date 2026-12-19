@@ -107,15 +107,22 @@ class Pipeline:
             "SELECT COALESCE(MAX(number), 0) + 1 AS n FROM versions WHERE task_id = ?",
             (task_id,),
         ).fetchone()["n"]
-        workspace = self.workspace_root / task["name"] / f"v{number:03d}"
-        workspace.mkdir(parents=True, exist_ok=True)
+        shot = None
         if task["shot_id"] is not None:
             shot = self.conn.execute(
-                "SELECT master_scene FROM shots WHERE id = ?", (task["shot_id"],)
+                "SELECT name, master_scene FROM shots WHERE id = ?", (task["shot_id"],)
             ).fetchone()
-            if shot is not None and shot["master_scene"]:
-                master = Path(shot["master_scene"])
-                shutil.copyfile(master, workspace / master.name)
+        if shot is not None:
+            # Tasks nest under their shot: task names repeat across shots.
+            workspace = (
+                self.workspace_root / shot["name"] / task["name"] / f"v{number:03d}"
+            )
+        else:
+            workspace = self.workspace_root / task["name"] / f"v{number:03d}"
+        workspace.mkdir(parents=True, exist_ok=True)
+        if shot is not None and shot["master_scene"]:
+            master = Path(shot["master_scene"])
+            shutil.copyfile(master, workspace / master.name)
         with self.conn:
             self.conn.execute(
                 "INSERT INTO versions (task_id, number, path, status)"
