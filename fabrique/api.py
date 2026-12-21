@@ -109,22 +109,31 @@ class Pipeline:
             "SELECT COALESCE(MAX(number), 0) + 1 AS n FROM versions WHERE task_id = ?",
             (task_id,),
         ).fetchone()["n"]
-        shot = None
+        container = None
+        master = None
         if task["shot_id"] is not None:
             shot = self.conn.execute(
-                "SELECT name, master_scene FROM shots WHERE id = ?", (task["shot_id"],)
+                "SELECT name, master_scene FROM shots WHERE id = ?",
+                (task["shot_id"],),
             ).fetchone()
-        if shot is not None:
-            # Tasks nest under their shot: task names repeat across shots.
-            workspace = (
-                self.workspace_root / shot["name"] / task["name"] / f"v{number:03d}"
-            )
+            if shot is not None:
+                container, master = shot["name"], shot["master_scene"]
+        elif task["asset_id"] is not None:
+            asset = self.conn.execute(
+                "SELECT name FROM assets WHERE id = ?", (task["asset_id"],)
+            ).fetchone()
+            if asset is not None:
+                container = asset["name"]
+        if container is not None:
+            # Tasks nest under their shot or asset: names repeat across them.
+            workspace = (self.workspace_root / container / task["name"]
+                         / f"v{number:03d}")
         else:
             workspace = self.workspace_root / task["name"] / f"v{number:03d}"
         workspace.mkdir(parents=True, exist_ok=True)
-        if shot is not None and shot["master_scene"]:
-            master = Path(shot["master_scene"])
-            shutil.copyfile(master, workspace / master.name)
+        if master:
+            master_path = Path(master)
+            shutil.copyfile(master_path, workspace / master_path.name)
         with self.conn:
             self.conn.execute(
                 "INSERT INTO versions (task_id, number, path, status)"
@@ -231,7 +240,30 @@ class Pipeline:
             )
             plan_id = cursor.lastrowid
             task_ids = {}
-            counts = {"shots": 0, "assets": 0, "tasks": 0, "dependencies": 0}
+            asset_ids = {}
+            counts = {"assets": 0, "shots": 0, "tasks": 0, "dependencies": 0}
+            # the shared asset pool first: shots link to these assets
+            for asset in plan.assets:
+                if self.conn.execute(
+                    "SELECT 1 FROM assets WHERE name = ?", (asset.name,)
+                ).fetchone():
+                    raise PlanError(
+                        f"asset {asset.name!r} already exists in the database"
+                    )
+                cursor = self.conn.execute(
+                    "INSERT INTO assets (name, asset_type) VALUES (?, ?)",
+                    (asset.name, asset.type),
+                )
+                asset_ids[asset.name] = cursor.lastrowid
+                counts["assets"] += 1
+                for task in asset.tasks:
+                    cursor = self.conn.execute(
+                        "INSERT INTO tasks (name, task_type, asset_id, plan_id)"
+                        " VALUES (?, ?, ?, ?)",
+                        (task.name, task.type, asset_ids[asset.name], plan_id),
+                    )
+                    task_ids[("asset", asset.name, task.name)] = cursor.lastrowid
+                    counts["tasks"] += 1
             for shot in plan.shots:
                 if self.conn.execute(
                     "SELECT 1 FROM shots WHERE name = ?", (shot.name,)
@@ -247,15 +279,11 @@ class Pipeline:
                 )
                 shot_id = cursor.lastrowid
                 counts["shots"] += 1
-                asset_ids = {}
-                for asset in shot.assets:
-                    cursor = self.conn.execute(
-                        "INSERT INTO assets (name, asset_type, shot_id)"
-                        " VALUES (?, ?, ?)",
-                        (asset.name, asset.type, shot_id),
+                for asset_name in shot.assets:
+                    self.conn.execute(
+                        "INSERT INTO shot_assets (shot_id, asset_id) VALUES (?, ?)",
+                        (shot_id, asset_ids[asset_name]),
                     )
-                    asset_ids[asset.name] = cursor.lastrowid
-                    counts["assets"] += 1
                 for task in shot.tasks:
                     cursor = self.conn.execute(
                         "INSERT INTO tasks (name, task_type, shot_id, asset_id,"
@@ -263,16 +291,26 @@ class Pipeline:
                         (task.name, task.type, shot_id,
                          asset_ids.get(task.asset), plan_id, shot.section),
                     )
-                    task_ids[(shot.name, task.name)] = cursor.lastrowid
+                    task_ids[("shot", shot.name, task.name)] = cursor.lastrowid
                     counts["tasks"] += 1
-            for shot in plan.shots:
-                for task in shot.tasks:
-                    for dep_shot, dep_task in task.depends_on:
+            for asset in plan.assets:
+                for task in asset.tasks:
+                    for kind, container, name in task.depends_on:
                         self.conn.execute(
                             "INSERT INTO dependencies (task_id, depends_on_task_id)"
                             " VALUES (?, ?)",
-                            (task_ids[(shot.name, task.name)],
-                             task_ids[(dep_shot, dep_task)]),
+                            (task_ids[("asset", asset.name, task.name)],
+                             task_ids[(kind, container, name)]),
+                        )
+                        counts["dependencies"] += 1
+            for shot in plan.shots:
+                for task in shot.tasks:
+                    for kind, container, name in task.depends_on:
+                        self.conn.execute(
+                            "INSERT INTO dependencies (task_id, depends_on_task_id)"
+                            " VALUES (?, ?)",
+                            (task_ids[("shot", shot.name, task.name)],
+                             task_ids[(kind, container, name)]),
                         )
                         counts["dependencies"] += 1
         return {"plan_id": plan_id, **counts}

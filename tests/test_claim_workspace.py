@@ -68,11 +68,18 @@ class WorkspaceCopyTests(unittest.TestCase):
         self.assertEqual(first.parent.parent.name, "shot010")
         self.assertEqual(second.parent.parent.name, "shot020")
 
-    def test_shotless_task_keeps_the_flat_workspace_path(self):
-        task = add_task(self.pipeline, "concept")
+    def test_asset_task_workspace_nests_under_the_asset(self):
+        cursor = self.pipeline.conn.execute(
+            "INSERT INTO assets (name, asset_type) VALUES ('char_hero', 'character')")
+        asset_id = cursor.lastrowid
+        self.pipeline.conn.commit()
+        task = add_task(self.pipeline, "model", task_type="modeling",
+                        asset_id=asset_id)
         workspace = self.pipeline.claim(task, agent="agent-1")
-        self.assertEqual(workspace.parent.name, "concept")
+        self.assertEqual(workspace.parent.name, "model")
+        self.assertEqual(workspace.parent.parent.name, "char_hero")
         self.assertEqual(workspace.name, "v001")
+        self.assertEqual(list(workspace.iterdir()), [])
 
 
 if __name__ == "__main__":

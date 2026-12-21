@@ -1,8 +1,4 @@
-"""Plan file format and validation tests.
-
-Import round-trip, provenance and migration tests are added with the
-import and migration commits; this file starts with pure validation.
-"""
+"""Plan file format, validation, migration and import tests."""
 
 import json
 import sqlite3
@@ -26,6 +22,16 @@ def write_plan(tmp, data, name="plan.json"):
 def minimal_plan():
     return {
         "production": "demo",
+        "assets": [
+            {
+                "name": "char_hero",
+                "type": "character",
+                "tasks": [
+                    {"name": "model", "type": "modeling"},
+                    {"name": "rig", "type": "rigging", "depends_on": ["model"]},
+                ],
+            }
+        ],
         "sections": [
             {
                 "name": "opening",
@@ -38,10 +44,11 @@ def minimal_plan():
                         "fps": 24,
                         "frame_start": 1,
                         "frame_end": 48,
-                        "assets": [{"name": "char_hero", "type": "character"}],
+                        "assets": ["char_hero"],
                         "tasks": [
                             {"name": "layout", "type": "layout",
-                             "asset": "char_hero", "depends_on": []},
+                             "asset": "char_hero",
+                             "depends_on": ["@char_hero/rig"]},
                             {"name": "anim", "type": "animation",
                              "depends_on": ["layout"]},
                         ],
@@ -62,6 +69,7 @@ def two_shot_plan():
             "fps": 24,
             "frame_start": 1,
             "frame_end": 24,
+            "assets": ["char_hero"],
             "tasks": [
                 {"name": "comp", "type": "compositing",
                  "depends_on": ["shot010/anim"]},
@@ -81,18 +89,23 @@ class ValidationTests(unittest.TestCase):
     def test_valid_plan_loads(self):
         plan = self.load(minimal_plan())
         self.assertEqual(plan.production, "demo")
-        self.assertEqual(len(plan.shots), 1)
+        asset = plan.assets[0]
+        self.assertEqual(asset.name, "char_hero")
+        model, rig = asset.tasks
+        self.assertEqual(rig.depends_on, (("asset", "char_hero", "model"),))
         shot = plan.shots[0]
         self.assertEqual(shot.section, "opening")
+        self.assertEqual(shot.assets, ("char_hero",))
         self.assertTrue(shot.master_scene.endswith("scenes/shot010_master.blend"))
         layout, anim = shot.tasks
         self.assertEqual(layout.asset, "char_hero")
-        self.assertEqual(anim.depends_on, (("shot010", "layout"),))
+        self.assertEqual(layout.depends_on, (("asset", "char_hero", "rig"),))
+        self.assertEqual(anim.depends_on, (("shot", "shot010", "layout"),))
 
     def test_cross_shot_dependency_resolves(self):
         plan = self.load(two_shot_plan())
         comp = plan.shots[1].tasks[0]
-        self.assertEqual(comp.depends_on, (("shot010", "anim"),))
+        self.assertEqual(comp.depends_on, (("shot", "shot010", "anim"),))
 
     def test_relative_master_scene_resolves_against_plan_dir(self):
         plan = self.load(minimal_plan())
@@ -140,23 +153,67 @@ class ValidationTests(unittest.TestCase):
         with self.assertRaises(PlanError, msg="duplicate task name"):
             self.load(plan)
 
-    def test_unknown_asset_reference(self):
+    def test_duplicate_task_name_in_asset(self):
+        plan = minimal_plan()
+        plan["assets"][0]["tasks"].append({"name": "model", "type": "modeling"})
+        with self.assertRaises(PlanError, msg="duplicate task name"):
+            self.load(plan)
+
+    def test_duplicate_asset_name_in_pool(self):
+        plan = minimal_plan()
+        plan["assets"].append({"name": "char_hero", "type": "character"})
+        with self.assertRaises(PlanError, msg="duplicate asset name"):
+            self.load(plan)
+
+    def test_unknown_asset_link(self):
+        plan = minimal_plan()
+        plan["sections"][0]["shots"][0]["assets"] = ["nope"]
+        with self.assertRaises(PlanError, msg="unknown asset"):
+            self.load(plan)
+
+    def test_duplicate_asset_link(self):
+        plan = minimal_plan()
+        plan["sections"][0]["shots"][0]["assets"] = ["char_hero", "char_hero"]
+        with self.assertRaises(PlanError, msg="duplicate asset link"):
+            self.load(plan)
+
+    def test_task_asset_must_be_in_pool(self):
         plan = minimal_plan()
         plan["sections"][0]["shots"][0]["tasks"][0]["asset"] = "nope"
         with self.assertRaises(PlanError, msg="unknown asset"):
             self.load(plan)
 
-    def test_unknown_dependency_suggests_cross_shot_syntax(self):
+    def test_task_asset_must_be_linked_to_the_shot(self):
+        plan = minimal_plan()
+        plan["assets"].append({"name": "env_forest", "type": "environment"})
+        plan["sections"][0]["shots"][0]["tasks"][0]["asset"] = "env_forest"
+        with self.assertRaises(PlanError, msg="not linked"):
+            self.load(plan)
+
+    def test_asset_task_cannot_reference_an_asset(self):
+        plan = minimal_plan()
+        plan["assets"][0]["tasks"][0]["asset"] = "char_hero"
+        with self.assertRaises(PlanError, msg="asset tasks cannot reference"):
+            self.load(plan)
+
+    def test_unknown_dependency_suggests_qualified_syntax(self):
         plan = minimal_plan()
         plan["sections"][0]["shots"][0]["tasks"][1]["depends_on"] = ["nope"]
         with self.assertRaises(PlanError) as cm:
             self.load(plan)
         self.assertIn("unknown dependency 'nope'", str(cm.exception))
         self.assertIn("shot/task", str(cm.exception))
+        self.assertIn("@asset/task", str(cm.exception))
 
     def test_unknown_cross_shot_dependency(self):
         plan = two_shot_plan()
         plan["sections"][0]["shots"][1]["tasks"][0]["depends_on"] = ["shot999/x"]
+        with self.assertRaises(PlanError, msg="unknown dependency"):
+            self.load(plan)
+
+    def test_unknown_asset_dependency(self):
+        plan = minimal_plan()
+        plan["sections"][0]["shots"][0]["tasks"][0]["depends_on"] = ["@nope/rig"]
         with self.assertRaises(PlanError, msg="unknown dependency"):
             self.load(plan)
 
@@ -169,6 +226,14 @@ class ValidationTests(unittest.TestCase):
         self.assertIn("dependency cycle", str(cm.exception))
         self.assertIn("shot010/layout", str(cm.exception))
         self.assertIn("shot010/anim", str(cm.exception))
+
+    def test_cross_kind_cycle(self):
+        plan = minimal_plan()
+        plan["assets"][0]["tasks"][1]["depends_on"] = ["shot010/layout"]
+        with self.assertRaises(PlanError) as cm:
+            self.load(plan)
+        self.assertIn("dependency cycle", str(cm.exception))
+        self.assertIn("asset:char_hero/rig", str(cm.exception))
 
     def test_self_dependency_is_a_cycle(self):
         plan = minimal_plan()
@@ -196,7 +261,31 @@ class ValidationTests(unittest.TestCase):
 
 
 class MigrationTests(unittest.TestCase):
-    """Databases created by slice 1 gain the provenance columns on connect."""
+    """Databases created by slice 1 gain the new schema on connect."""
+
+    OLD_SHOTS_DDL = """
+    CREATE TABLE shots (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE,
+        master_scene TEXT,
+        width INTEGER NOT NULL,
+        height INTEGER NOT NULL,
+        fps INTEGER NOT NULL,
+        frame_start INTEGER NOT NULL,
+        frame_end INTEGER NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    """
+
+    OLD_ASSETS_DDL = """
+    CREATE TABLE assets (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        asset_type TEXT NOT NULL,
+        shot_id INTEGER,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    """
 
     OLD_TASKS_DDL = """
     CREATE TABLE tasks (
@@ -213,12 +302,24 @@ class MigrationTests(unittest.TestCase):
     );
     """
 
-    def _old_database(self, path):
+    def _old_database(self, path, with_assets=False):
         conn = sqlite3.connect(path)
-        conn.executescript(self.OLD_TASKS_DDL)
+        ddl = self.OLD_TASKS_DDL
+        if with_assets:
+            ddl = self.OLD_SHOTS_DDL + self.OLD_ASSETS_DDL + ddl
+        conn.executescript(ddl)
         conn.execute(
             "INSERT INTO tasks (name, task_type) VALUES ('layout', 'layout')"
         )
+        if with_assets:
+            conn.execute(
+                "INSERT INTO shots (name, width, height, fps, frame_start,"
+                " frame_end) VALUES ('shot010', 1920, 1080, 24, 1, 48)"
+            )
+            conn.execute(
+                "INSERT INTO assets (name, asset_type, shot_id)"
+                " VALUES ('char_hero', 'character', 1)"
+            )
         conn.commit()
         conn.close()
 
@@ -234,12 +335,24 @@ class MigrationTests(unittest.TestCase):
         tables = {row[0] for row in migrated.execute(
             "SELECT name FROM sqlite_master WHERE type='table'")}
         self.assertIn("plans", tables)
+        self.assertIn("shot_assets", tables)
         row = migrated.execute(
             "SELECT name, plan_id, plan_section FROM tasks"
         ).fetchone()
         self.assertEqual(row["name"], "layout")
         self.assertIsNone(row["plan_id"])
         self.assertIsNone(row["plan_section"])
+
+    def test_slice1_asset_links_backfill_the_join_table(self):
+        tmp = make_tmp(self)
+        path = tmp / "old.db"
+        self._old_database(path, with_assets=True)
+        migrated = db.connect(path)
+        self.addCleanup(migrated.close)
+        rows = migrated.execute(
+            "SELECT shot_id, asset_id FROM shot_assets").fetchall()
+        self.assertEqual(
+            [(r["shot_id"], r["asset_id"]) for r in rows], [(1, 1)])
 
     def test_fresh_database_has_the_columns(self):
         tmp = make_tmp(self)
@@ -252,10 +365,12 @@ class MigrationTests(unittest.TestCase):
     def test_migration_is_idempotent(self):
         tmp = make_tmp(self)
         path = tmp / "old.db"
-        self._old_database(path)
+        self._old_database(path, with_assets=True)
         db.connect(path).close()
         second = db.connect(path)  # must not raise on an already-migrated DB
         self.addCleanup(second.close)
+        rows = second.execute("SELECT COUNT(*) FROM shot_assets").fetchone()[0]
+        self.assertEqual(rows, 1)  # backfill did not duplicate
 
 
 class ImportTests(unittest.TestCase):
@@ -271,24 +386,47 @@ class ImportTests(unittest.TestCase):
 
     def test_round_trip(self):
         summary = self.import_plan()
-        self.assertEqual(summary["shots"], 1)
         self.assertEqual(summary["assets"], 1)
-        self.assertEqual(summary["tasks"], 2)
-        self.assertEqual(summary["dependencies"], 1)
-        shot = self.pipeline.conn.execute("SELECT * FROM shots").fetchone()
-        self.assertEqual(shot["name"], "shot010")
-        self.assertEqual(shot["master_scene"], str(self.master))
+        self.assertEqual(summary["shots"], 1)
+        self.assertEqual(summary["tasks"], 4)
+        self.assertEqual(summary["dependencies"], 3)
+        asset = self.pipeline.conn.execute("SELECT * FROM assets").fetchone()
+        self.assertEqual(asset["name"], "char_hero")
+        link = self.pipeline.conn.execute("SELECT * FROM shot_assets").fetchone()
+        self.assertEqual(link["asset_id"], asset["id"])
         tasks = self.pipeline.conn.execute(
             "SELECT * FROM tasks ORDER BY id").fetchall()
-        self.assertEqual([t["name"] for t in tasks], ["layout", "anim"])
-        self.assertEqual(tasks[0]["plan_section"], "opening")
-        self.assertEqual(tasks[0]["plan_id"], summary["plan_id"])
+        self.assertEqual([t["name"] for t in tasks],
+                         ["model", "rig", "layout", "anim"])
+        model, rig, layout, anim = tasks
+        self.assertEqual(model["asset_id"], asset["id"])
+        self.assertIsNone(model["shot_id"])
+        self.assertIsNone(model["plan_section"])
+        self.assertEqual(model["plan_id"], summary["plan_id"])
+        self.assertEqual(layout["plan_section"], "opening")
+        self.assertEqual(layout["asset_id"], asset["id"])
         plan_row = self.pipeline.conn.execute("SELECT * FROM plans").fetchone()
         self.assertEqual(plan_row["production"], "demo")
-        # the graph runs: next hands out the first ready task
-        self.assertEqual(self.pipeline.next_task()["name"], "layout")
-        # and claim works end to end, workspace copy from the plan's master
-        workspace = self.pipeline.claim(tasks[0]["id"], agent="agent-1")
+        # the graph runs: the asset task with no deps is first ready
+        self.assertEqual(self.pipeline.next_task()["name"], "model")
+
+    def test_asset_task_claim_gets_an_empty_workspace(self):
+        self.import_plan()
+        model = self.pipeline.conn.execute(
+            "SELECT id FROM tasks WHERE name = 'model'").fetchone()
+        workspace = self.pipeline.claim(model["id"], agent="agent-1")
+        self.assertEqual(workspace.parent.name, "model")
+        self.assertEqual(workspace.parent.parent.name, "char_hero")
+        self.assertEqual(workspace.name, "v001")
+        self.assertEqual(list(workspace.iterdir()), [])
+
+    def test_shot_task_claim_copies_the_plan_master(self):
+        plan = minimal_plan()
+        plan["sections"][0]["shots"][0]["tasks"][0]["depends_on"] = []
+        self.import_plan(plan)
+        layout = self.pipeline.conn.execute(
+            "SELECT id FROM tasks WHERE name = 'layout'").fetchone()
+        workspace = self.pipeline.claim(layout["id"], agent="agent-1")
         self.assertEqual(workspace.parent.parent.name, "shot010")
         self.assertEqual(
             (workspace / self.master.name).read_bytes(), b"MASTER SCENE v1")
@@ -303,16 +441,18 @@ class ImportTests(unittest.TestCase):
             "SELECT 1 FROM dependencies WHERE task_id = ? AND depends_on_task_id = ?",
             (comp["id"], anim["id"])).fetchone()
         self.assertIsNotNone(dep)
-        # comp stays blocked behind anim; layout is the first ready task
-        self.assertEqual(self.pipeline.next_task()["name"], "layout")
+
+    def test_asset_shared_by_two_shots(self):
+        self.import_plan(two_shot_plan())
+        count = self.pipeline.conn.execute(
+            "SELECT COUNT(*) FROM shot_assets").fetchone()[0]
+        self.assertEqual(count, 2)
 
     def test_reimport_conflict_fails_loudly(self):
         self.import_plan()
         with self.assertRaises(PlanError) as cm:
             self.import_plan()
-        self.assertIn("shot010", str(cm.exception))
         self.assertIn("already exists", str(cm.exception))
-        # the failed attempt wrote nothing
         count = self.pipeline.conn.execute(
             "SELECT COUNT(*) FROM plans").fetchone()[0]
         self.assertEqual(count, 1)
@@ -322,7 +462,7 @@ class ImportTests(unittest.TestCase):
         bad["sections"][0]["shots"][0]["tasks"][1]["depends_on"] = ["nope"]
         with self.assertRaises(PlanError):
             self.import_plan(bad)
-        for table in ("plans", "shots", "tasks"):
+        for table in ("plans", "assets", "shots", "tasks"):
             count = self.pipeline.conn.execute(
                 f"SELECT COUNT(*) FROM {table}").fetchone()[0]
             self.assertEqual(count, 0, table)
@@ -332,7 +472,7 @@ class ImportTests(unittest.TestCase):
         plan["sections"][0]["shots"][1]["tasks"].append(
             {"name": "layout", "type": "layout"})
         summary = self.import_plan(plan)
-        self.assertEqual(summary["tasks"], 4)
+        self.assertEqual(summary["tasks"], 6)
         names = [r["name"] for r in self.pipeline.conn.execute(
             "SELECT name FROM tasks ORDER BY id")]
         self.assertEqual(names.count("layout"), 2)

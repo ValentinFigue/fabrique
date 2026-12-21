@@ -23,10 +23,15 @@ CREATE TABLE IF NOT EXISTS shots (
 
 CREATE TABLE IF NOT EXISTS assets (
     id INTEGER PRIMARY KEY,
-    name TEXT NOT NULL,
+    name TEXT NOT NULL UNIQUE,
     asset_type TEXT NOT NULL,
-    shot_id INTEGER REFERENCES shots(id),
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS shot_assets (
+    shot_id INTEGER NOT NULL REFERENCES shots(id),
+    asset_id INTEGER NOT NULL REFERENCES assets(id),
+    PRIMARY KEY (shot_id, asset_id)
 );
 
 CREATE TABLE IF NOT EXISTS plans (
@@ -49,7 +54,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     plan_id INTEGER REFERENCES plans(id),
     plan_section TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    CHECK (shot_id IS NOT NULL OR asset_id IS NOT NULL)
 );
 
 CREATE TABLE IF NOT EXISTS dependencies (
@@ -84,7 +90,7 @@ def connect(path):
 
 
 def _migrate(conn):
-    """Idempotent column migrations for databases created by older slices."""
+    """Idempotent migrations for databases created by older slices."""
     columns = {row[1] for row in conn.execute("PRAGMA table_info(tasks)")}
     if "plan_id" not in columns:
         conn.execute(
@@ -92,4 +98,12 @@ def _migrate(conn):
         )
     if "plan_section" not in columns:
         conn.execute("ALTER TABLE tasks ADD COLUMN plan_section TEXT")
+    asset_columns = {row[1] for row in conn.execute("PRAGMA table_info(assets)")}
+    if "shot_id" in asset_columns:
+        # Slice-1 databases linked each asset to a single shot; backfill the
+        # join table so shared assets keep their links.
+        conn.execute(
+            "INSERT OR IGNORE INTO shot_assets (shot_id, asset_id)"
+            " SELECT shot_id, id FROM assets WHERE shot_id IS NOT NULL"
+        )
     conn.commit()
