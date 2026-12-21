@@ -18,7 +18,7 @@ When an agent claims a task it receives a **versioned copy** of the scene, never
 
 ## Status
 
-MVP under construction. Slice 1 (pipeline core) is in; slice 2 (production planning) is next.
+MVP under construction. Slice 1 (pipeline core) and slice 2 (production planning) are in; slice 3 (Blender adapter) is next.
 
 The tracked MVP roadmap lives in [ROADMAP.md](ROADMAP.md).
 
@@ -34,4 +34,8 @@ python3 -m fabrique --db prod.db publish layout
 python3 -m fabrique --db prod.db status
 ```
 
-Tasks are seeded straight into SQLite for now; `fabrique import` (slice 2) will populate a production from a plan file. Claim writes a versioned workspace copy under `workspace/` — the master scene file is only ever read, never written. Publish runs the task type's checks from the registry: blocking checks fail the publish, advisory checks flag the version for review, and the results are recorded on the version row. The CLI ships with an empty registry and warns that the publish is unverified; the agent worker (slice 4) wires the real checks. Publish always lands in `review` — `Pipeline.approve()` is the human act that moves a task to `done`.
+Before slice 2, tasks were seeded straight into SQLite; `fabrique import` now populates a production from a plan file. Claim writes a versioned workspace copy under `workspace/` — the master scene file is only ever read, never written. Publish runs the task type's checks from the registry: blocking checks fail the publish, advisory checks flag the version for review, and the results are recorded on the version row. The CLI ships with an empty registry and warns that the publish is unverified; the agent worker (slice 4) wires the real checks. Publish always lands in `review` — `Pipeline.approve()` is the human act that moves a task to `done`.
+
+### Slice 2 — production planning
+
+A production enters the tracker through a declarative JSON plan, imported with `python3 -m fabrique --db prod.db import plan.json`. The plan holds a shared asset pool (a root-level `assets` array — assets used by many shots, each with its own tasks like model → rig) and sections of shots that link pool assets by name and carry their own tasks. Validation is all-or-nothing and names the problem (bad JSON, duplicate names, unknown references, dependency cycles); relative `master_scene` paths resolve against the plan file's directory. Dependencies reference tasks as a plain name (same shot or asset), `shot/task`, or `@asset/task`. Imports are strict: re-importing over existing shots or assets fails loudly rather than merging — to fix a plan, delete the imported rows or start a fresh database. Plan files carry production names: keep them local unless the production is meant to be public. Imported tasks carry their plan section (`tasks.plan_section`), which the production matrix (slice 6) will report against.

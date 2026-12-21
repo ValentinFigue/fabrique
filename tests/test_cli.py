@@ -1,6 +1,7 @@
 """CLI round-trips: next, claim, start, publish, status over a real DB."""
 
 import io
+import json
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -77,6 +78,44 @@ class CliTests(unittest.TestCase):
         code, _, err = self.run_cli("publish", "layout")
         self.assertEqual(code, 1)
         self.assertIn("cannot move from claimed to review", err)
+
+
+    def test_import_round_trip(self):
+        plan = {
+            "production": "demo",
+            "sections": [
+                {
+                    "name": "opening",
+                    "shots": [
+                        {
+                            "name": "shot010",
+                            "width": 1920,
+                            "height": 1080,
+                            "fps": 24,
+                            "frame_start": 1,
+                            "frame_end": 48,
+                            "tasks": [{"name": "layout", "type": "layout"}],
+                        }
+                    ],
+                }
+            ],
+        }
+        plan_path = self.tmp / "plan.json"
+        plan_path.write_text(json.dumps(plan))
+        code, out, _ = self.run_cli("import", str(plan_path))
+        self.assertEqual(code, 0)
+        self.assertIn("1 shots", out)
+        self.assertIn("1 tasks", out)
+        code, out, _ = self.run_cli("next")
+        self.assertEqual(code, 0)
+        self.assertIn("layout", out)
+
+    def test_import_error_exits_nonzero(self):
+        bad_path = self.tmp / "bad.json"
+        bad_path.write_text("{ not json")
+        code, _, err = self.run_cli("import", str(bad_path))
+        self.assertEqual(code, 1)
+        self.assertIn("invalid JSON", err)
 
 
 if __name__ == "__main__":

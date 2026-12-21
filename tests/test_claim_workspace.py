@@ -23,6 +23,7 @@ class WorkspaceCopyTests(unittest.TestCase):
         workspace = self.pipeline.claim(self.task, agent="agent-1")
         self.assertTrue(workspace.is_dir())
         self.assertEqual(workspace.parent.name, "layout")
+        self.assertEqual(workspace.parent.parent.name, "shot010")
         self.assertEqual(workspace.name, "v001")
         copy = workspace / self.master.name
         self.assertTrue(copy.exists())
@@ -55,6 +56,29 @@ class WorkspaceCopyTests(unittest.TestCase):
         task = add_task(self.pipeline, "layout_b", shot_id=shot)
         workspace = self.pipeline.claim(task, agent="agent-1")
         self.assertTrue(workspace.is_dir())
+        self.assertEqual(workspace.parent.parent.name, "shot020")
+        self.assertEqual(list(workspace.iterdir()), [])
+
+    def test_same_task_name_on_two_shots_gets_distinct_workspaces(self):
+        other_shot = add_shot(self.pipeline, name="shot020")
+        other_task = add_task(self.pipeline, "layout", shot_id=other_shot)
+        first = self.pipeline.claim(self.task, agent="agent-1")
+        second = self.pipeline.claim(other_task, agent="agent-1")
+        self.assertNotEqual(first, second)
+        self.assertEqual(first.parent.parent.name, "shot010")
+        self.assertEqual(second.parent.parent.name, "shot020")
+
+    def test_asset_task_workspace_nests_under_the_asset(self):
+        cursor = self.pipeline.conn.execute(
+            "INSERT INTO assets (name, asset_type) VALUES ('char_hero', 'character')")
+        asset_id = cursor.lastrowid
+        self.pipeline.conn.commit()
+        task = add_task(self.pipeline, "model", task_type="modeling",
+                        asset_id=asset_id)
+        workspace = self.pipeline.claim(task, agent="agent-1")
+        self.assertEqual(workspace.parent.name, "model")
+        self.assertEqual(workspace.parent.parent.name, "char_hero")
+        self.assertEqual(workspace.name, "v001")
         self.assertEqual(list(workspace.iterdir()), [])
 
 

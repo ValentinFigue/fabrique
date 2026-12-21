@@ -6,13 +6,19 @@ from pathlib import Path
 from fabrique.api import Pipeline
 
 
-def make_pipeline(test):
-    """A Pipeline on a fresh temp database; cleaned up after the test."""
+def make_tmp(test):
+    """A fresh temp directory; cleaned up after the test."""
     tmp = tempfile.TemporaryDirectory()
     test.addCleanup(tmp.cleanup)
-    pipeline = Pipeline(Path(tmp.name) / "fabrique.db")
+    return Path(tmp.name)
+
+
+def make_pipeline(test):
+    """A Pipeline on a fresh temp database; cleaned up after the test."""
+    tmp = make_tmp(test)
+    pipeline = Pipeline(tmp / "fabrique.db")
     test.addCleanup(pipeline.close)
-    return pipeline, Path(tmp.name)
+    return pipeline, tmp
 
 
 def add_shot(pipeline, name="shot010", master_scene=None, **spec):

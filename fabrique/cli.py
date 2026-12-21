@@ -55,6 +55,10 @@ def _build_parser():
     )
     publish.add_argument("task", help="task id or name")
     sub.add_parser("status", help="list tasks, statuses, blockers, versions")
+    imp = sub.add_parser(
+        "import", help="import a plan file into the production graph"
+    )
+    imp.add_argument("plan", help="path to the plan JSON file")
     return parser
 
 
@@ -104,6 +108,13 @@ def main(argv=None):
                         f"    v{version['number']:03d}  {version['status']}"
                         f"  {version['path']}"
                     )
+        elif args.command == "import":
+            summary = pipeline.import_plan(args.plan)
+            print(
+                f"imported plan {summary['plan_id']}: {summary['shots']} shots,"
+                f" {summary['assets']} assets, {summary['tasks']} tasks,"
+                f" {summary['dependencies']} dependencies"
+            )
     except FabriqueError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
