@@ -13,11 +13,13 @@ from pathlib import Path
 from fabrique.blender import (
     RESPONSE_BEGIN,
     RESPONSE_END,
+    BlenderAdapter,
     BlenderRunner,
     BridgeError,
     find_blender,
     parse_response,
 )
+from fabrique.dcc import Operation
 from tests.support import make_tmp
 
 
@@ -143,6 +145,80 @@ class RunnerTests(unittest.TestCase):
         runner = BlenderRunner(binary=binary, timeout=1)
         with self.assertRaises(BridgeError, msg="timed out"):
             runner.run("pass", {})
+
+
+def blender_available():
+    try:
+        find_blender()
+        return True
+    except BridgeError:
+        return False
+
+
+@unittest.skipUnless(blender_available(), "no Blender binary found")
+class BlenderIntegrationTests(unittest.TestCase):
+    """Against a real Blender (5.3.1 locally; skips in CI)."""
+
+    def setUp(self):
+        self.tmp = make_tmp(self)
+        self.scene = self.tmp / "scene.blend"
+        runner = BlenderRunner(timeout=180)
+        # bootstrap: create the first .blend headlessly, before any adapter
+        bootstrap = (
+            "import bpy; bpy.ops.wm.save_as_mainfile(filepath=r'%s')" % self.scene
+        )
+        completed = subprocess.run(
+            [runner.binary, "--background", "--factory-startup",
+             "--python-expr", bootstrap],
+            capture_output=True, text=True, timeout=180,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr[-400:])
+        self.adapter = BlenderAdapter(self.scene, runner=runner)
+
+    def test_scene_state_reads_the_scene(self):
+        state = self.adapter.scene_state()
+        self.assertEqual(state.file_path, str(self.scene))
+        self.assertEqual((state.width, state.height), (1920, 1080))
+        self.assertEqual(state.fps, 24)
+        self.assertEqual(state.frame_start, 1)
+        self.assertIn("Cube", state.objects)
+
+    def test_apply_operation_persists_to_the_working_file(self):
+        self.adapter.apply_operation(
+            Operation("set_resolution", {"width": 1280, "height": 720})
+        )
+        state = self.adapter.scene_state()
+        self.assertEqual((state.width, state.height), (1280, 720))
+
+    def test_save_version_leaves_the_source_untouched(self):
+        before = self.scene.read_bytes()
+        target = self.tmp / "versions" / "v001.blend"
+        saved = self.adapter.save_version(target)
+        self.assertTrue(saved.exists())
+        self.assertEqual(self.scene.read_bytes(), before)
+
+    def test_master_is_never_touched_through_the_adapter(self):
+        # the load-bearing rule through the DCC seam: the adapter works on
+        # the workspace copy, the master stays byte-identical
+        master = self.tmp / "master.blend"
+        master.write_bytes(self.scene.read_bytes())
+        before = master.read_bytes()
+        workspace = self.tmp / "workspace" / "shot010" / "layout" / "v001"
+        workspace.mkdir(parents=True)
+        copy = workspace / "scene.blend"
+        copy.write_bytes(before)
+        adapter = BlenderAdapter(copy, runner=BlenderRunner(timeout=180))
+        adapter.apply_operation(
+            Operation("set_resolution", {"width": 640, "height": 360})
+        )
+        self.assertEqual(master.read_bytes(), before)
+        self.assertNotEqual(copy.read_bytes(), before)
+
+    def test_render_frame_writes_a_png(self):
+        adapter = BlenderAdapter(self.scene, runner=BlenderRunner(timeout=600))
+        out = adapter.render_frame(1, self.tmp / "frame_0001.png")
+        self.assertTrue(out.exists())
+        self.assertGreater(out.stat().st_size, 0)
 
 
 if __name__ == "__main__":

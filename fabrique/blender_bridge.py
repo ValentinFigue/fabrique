@@ -13,6 +13,7 @@ master scene file.
 
 BRIDGE_SOURCE = '''
 import json
+import os
 import sys
 
 import bpy
@@ -21,7 +22,7 @@ BEGIN = "FABRIQUE-RESPONSE-BEGIN"
 END = "FABRIQUE-RESPONSE-END"
 
 
-def scene_state():
+def scene_state(params):
     scene = bpy.context.scene
     return {
         "file_path": bpy.data.filepath,
@@ -34,8 +35,8 @@ def scene_state():
     }
 
 
-def apply_operation(request):
-    op = request["operation"]
+def apply_operation(params):
+    op = params["operation"]
     scene = bpy.context.scene
     if op["type"] == "set_frame":
         scene.frame_set(int(op["frame"]))
@@ -48,27 +49,32 @@ def apply_operation(request):
     return {"applied": op["type"]}
 
 
-def render_frame(request):
+def render_frame(params):
     # Proxy defaults: Cycles CPU (safe headless), low samples, half resolution.
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
     scene.cycles.device = "CPU"
-    scene.cycles.samples = int(request.get("samples", 16))
+    scene.cycles.samples = int(params.get("samples", 16))
     scene.render.resolution_percentage = 50
-    scene.frame_set(int(request["frame"]))
-    scene.render.filepath = request["output_path"]
+    scene.frame_set(int(params["frame"]))
+    scene.render.filepath = params["output_path"]
     scene.render.image_settings.file_format = "PNG"
     bpy.ops.render.render(write_still=True)
-    return {"output_path": bpy.path.abspath(scene.render.filepath)}
+    # Blender may write the still at the exact filepath or with the frame
+    # number inserted; return the path that actually exists.
+    still = bpy.path.abspath(scene.render.filepath)
+    framed = bpy.path.abspath(scene.render.frame_path(frame=scene.frame_current))
+    written = still if os.path.exists(still) else framed
+    return {"output_path": written}
 
 
-def save_version(request):
-    bpy.ops.wm.save_as_mainfile(filepath=request["path"])
+def save_version(params):
+    bpy.ops.wm.save_as_mainfile(filepath=params["path"])
     return {"path": bpy.data.filepath}
 
 
 OPERATIONS = {
-    "scene_state": lambda request: scene_state(),
+    "scene_state": scene_state,
     "apply_operation": apply_operation,
     "render_frame": render_frame,
     "save_version": save_version,
@@ -80,7 +86,7 @@ def main():
     with open(argv[0]) as handle:
         request = json.load(handle)
     try:
-        result = OPERATIONS[request["operation"]](request)
+        result = OPERATIONS[request["op"]](request.get("params", {}))
         response = {"result": result}
     except Exception as error:
         response = {"error": type(error).__name__ + ": " + str(error)}
