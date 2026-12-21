@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from fabrique.dcc import DCCAdapter, Operation, SceneState
+from fabrique.dcc.base import DCCAdapter, Operation, SceneState
 
 
 class StubAdapter(DCCAdapter):

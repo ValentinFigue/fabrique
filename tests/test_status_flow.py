@@ -4,9 +4,9 @@ tasks name their blocker."""
 
 import unittest
 
-from fabrique.checks import CheckRegistry
+from fabrique.checks.registry import CheckRegistry
 from fabrique.errors import DependencyNotDone, FabriqueError, InvalidTransition
-from fabrique.status import ALLOWED_TRANSITIONS, TaskStatus, validate
+from fabrique.core.status import ALLOWED_TRANSITIONS, TaskStatus, validate
 from tests.support import add_shot, add_task, make_pipeline, task_row
 
 

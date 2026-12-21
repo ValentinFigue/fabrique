@@ -10,8 +10,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import db
-from .checks import CheckContext, Severity
-from .errors import (
+from ..checks.registry import CheckContext, Severity
+from ..errors import (
     DependencyNotDone,
     FabriqueError,
     NoVersion,

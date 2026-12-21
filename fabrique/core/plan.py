@@ -15,7 +15,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from .errors import PlanError
+from ..errors import PlanError
 
 
 @dataclass(frozen=True)

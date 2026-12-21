@@ -11,7 +11,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Callable, Mapping
 
-from .dcc import DCCAdapter
+from ..dcc.base import DCCAdapter
 
 
 class Severity(str, Enum):

@@ -7,7 +7,7 @@ transition goes through validate() here.
 
 from enum import Enum
 
-from .errors import InvalidTransition
+from ..errors import InvalidTransition
 
 
 class TaskStatus(str, Enum):

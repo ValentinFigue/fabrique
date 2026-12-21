@@ -6,7 +6,7 @@ wires the full per-task-type registry; slice 3 ships the seam and these
 examples.
 """
 
-from .checks import Check, CheckRegistry, Severity
+from .registry import Check, CheckRegistry, Severity
 
 
 def scene_opens_cleanly(context):

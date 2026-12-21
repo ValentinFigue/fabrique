@@ -5,8 +5,8 @@ import getpass
 import os
 import sys
 
-from .api import Pipeline
-from .checks import CheckRegistry
+from .core.api import Pipeline
+from .checks.registry import CheckRegistry
 from .errors import FabriqueError
 
 

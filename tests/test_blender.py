@@ -10,16 +10,16 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from fabrique.blender import (
+from fabrique.dcc.blender.adapter import BlenderAdapter
+from fabrique.dcc.blender.bridge import (
     RESPONSE_BEGIN,
     RESPONSE_END,
-    BlenderAdapter,
     BlenderRunner,
     BridgeError,
     find_blender,
     parse_response,
 )
-from fabrique.dcc import Operation
+from fabrique.dcc.base import Operation
 from tests.support import make_tmp
 
 

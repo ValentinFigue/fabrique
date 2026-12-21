@@ -4,10 +4,10 @@ stub adapter, wired into publish."""
 import json
 import unittest
 
-from fabrique.checks import CheckRegistry
-from fabrique.dcc import SceneState
+from fabrique.checks.registry import CheckRegistry
+from fabrique.dcc.base import SceneState
 from fabrique.errors import PublishRejected
-from fabrique.technical import register_scene_checks
+from fabrique.checks.technical import register_scene_checks
 from tests.support import add_shot, add_task, make_pipeline, task_row
 
 
