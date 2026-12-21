@@ -11,6 +11,8 @@ from enum import Enum
 from pathlib import Path
 from typing import Callable, Mapping
 
+from .dcc import DCCAdapter
+
 
 class Severity(str, Enum):
     BLOCKING = "blocking"
@@ -35,11 +37,15 @@ class CheckResult:
 
 @dataclass(frozen=True)
 class CheckContext:
-    """What a check may look at: the task, the version, the workspace."""
+    """What a check may look at: the task, the version, the workspace,
+    the shot row (when the task has one), and the DCC adapter (when
+    wired). Pure checks ignore the last two."""
 
     task: Mapping
     version: Mapping
     workspace: Path
+    shot: Mapping | None = None
+    adapter: DCCAdapter | None = None
 
 
 @dataclass(frozen=True)

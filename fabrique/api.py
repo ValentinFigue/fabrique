@@ -150,13 +150,14 @@ class Pipeline:
 
     # -- publish -------------------------------------------------------------
 
-    def publish(self, task_id, registry):
+    def publish(self, task_id, registry, adapter=None):
         """Run the task type's checks; record results on the version row.
 
         Blocking failures refuse the publish: the version is marked
         rejected and the task stays in_progress. Otherwise the version is
         published and the task moves to review — always; review stays
-        human (approve() is the human act).
+        human (approve() is the human act). The optional adapter is
+        threaded into the check context for DCC-inspecting checks.
         """
         task = self._task(task_id)
         version = self.conn.execute(
@@ -166,10 +167,17 @@ class Pipeline:
         if version is None:
             raise NoVersion(f"task {task_id} has no version — claim it first")
         validate(task_id, task["status"], TaskStatus.REVIEW.value)
+        shot = None
+        if task["shot_id"] is not None:
+            shot = self.conn.execute(
+                "SELECT * FROM shots WHERE id = ?", (task["shot_id"],)
+            ).fetchone()
         context = CheckContext(
             task=dict(task),
             version=dict(version),
             workspace=Path(version["path"]),
+            shot=dict(shot) if shot is not None else None,
+            adapter=adapter,
         )
         results = [
             check.run(context) for check in registry.for_task(task["task_type"])
