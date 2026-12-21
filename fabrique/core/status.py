@@ -7,7 +7,7 @@ transition goes through validate() here.
 
 from enum import Enum
 
-from .errors import InvalidTransition
+from ..errors import InvalidTransition
 
 
 class TaskStatus(str, Enum):
@@ -23,7 +23,7 @@ ALLOWED_TRANSITIONS = {
     TaskStatus.TODO: {TaskStatus.CLAIMED, TaskStatus.BLOCKED},
     TaskStatus.CLAIMED: {TaskStatus.IN_PROGRESS, TaskStatus.BLOCKED},
     TaskStatus.IN_PROGRESS: {TaskStatus.REVIEW, TaskStatus.BLOCKED},
-    TaskStatus.REVIEW: {TaskStatus.DONE, TaskStatus.BLOCKED},
+    TaskStatus.REVIEW: {TaskStatus.DONE, TaskStatus.IN_PROGRESS, TaskStatus.BLOCKED},
     TaskStatus.DONE: {TaskStatus.BLOCKED},
     TaskStatus.BLOCKED: {TaskStatus.TODO, TaskStatus.BLOCKED},
 }

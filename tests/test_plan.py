@@ -4,9 +4,9 @@ import json
 import sqlite3
 import unittest
 
-from fabrique import db
+from fabrique.core import db
 from fabrique.errors import PlanError
-from fabrique.plan import load_plan
+from fabrique.core.plan import load_plan
 from tests.support import make_pipeline, make_tmp
 
 

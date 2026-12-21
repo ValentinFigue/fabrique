@@ -3,7 +3,7 @@
 import tempfile
 from pathlib import Path
 
-from fabrique.api import Pipeline
+from fabrique.core.api import Pipeline
 
 
 def make_tmp(test):

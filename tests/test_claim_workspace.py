@@ -7,7 +7,7 @@ mtime through claim, start and publish.
 
 import unittest
 
-from fabrique.checks import CheckRegistry
+from fabrique.checks.registry import CheckRegistry
 from tests.support import add_shot, add_task, make_pipeline
 
 

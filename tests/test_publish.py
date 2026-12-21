@@ -5,7 +5,7 @@ recorded on the version row in all outcomes."""
 import json
 import unittest
 
-from fabrique.checks import Check, CheckRegistry, Severity
+from fabrique.checks.registry import Check, CheckRegistry, Severity
 from fabrique.errors import InvalidTransition, NoVersion, PublishRejected
 from tests.support import add_shot, add_task, make_pipeline, task_row
 
