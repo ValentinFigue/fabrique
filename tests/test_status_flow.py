@@ -23,6 +23,9 @@ class ValidateTests(unittest.TestCase):
     def test_blocked_requeues_to_todo(self):
         validate(1, "blocked", "todo")
 
+    def test_review_can_send_back_to_in_progress(self):
+        validate(1, "review", "in_progress")
+
     def test_every_allowed_transition_is_in_the_table(self):
         for current, targets in ALLOWED_TRANSITIONS.items():
             for target in targets:
@@ -133,6 +136,17 @@ class FullFlowTests(unittest.TestCase):
         self.assertEqual(task_row(self.pipeline, first)["status"], "done")
         self.assertEqual(self.pipeline.next_task()["id"], second)
         self.pipeline.claim(second, agent="agent-1")
+
+    def test_review_can_send_the_task_back_to_in_progress(self):
+        task = add_task(self.pipeline, "layout", shot_id=self.shot)
+        self.pipeline.claim(task, agent="agent-1")
+        self.pipeline.start(task)
+        self.pipeline.publish(task, CheckRegistry())
+        self.assertEqual(task_row(self.pipeline, task)["status"], "review")
+        self.pipeline.send_back(task)
+        self.assertEqual(task_row(self.pipeline, task)["status"], "in_progress")
+        with self.assertRaises(InvalidTransition):
+            self.pipeline.send_back(task)
 
 
 if __name__ == "__main__":

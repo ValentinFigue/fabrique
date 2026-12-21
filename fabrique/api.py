@@ -205,6 +205,11 @@ class Pipeline:
         with self.conn:
             self._transition(task_id, TaskStatus.DONE.value)
 
+    def send_back(self, task_id):
+        """review → in_progress; the human sends a task back for rework."""
+        with self.conn:
+            self._transition(task_id, TaskStatus.IN_PROGRESS.value)
+
     # -- blocking ------------------------------------------------------------
 
     def block(self, task_id, reason):
